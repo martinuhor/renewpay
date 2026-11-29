@@ -1,4 +1,4 @@
-import { getAddress, isAddress } from "viem";
+import { getAddress, isAddress, isHex, type Hex } from "viem";
 import { merchantSignedFeed } from "../../src/lib/feedAuth";
 import { takeScanSlot } from "../../src/lib/feedLimit";
 import { recentMerchantActivity } from "../../src/lib/recentFeed";
@@ -30,20 +30,40 @@ function configuredSecret(): string | Response {
   }
 }
 
+function requestOrigin(request: Request): string {
+  try {
+    return new URL(request.url).origin;
+  } catch {
+    return "";
+  }
+}
+
+function planIdsFrom(url: URL): Hex[] {
+  const ids: Hex[] = [];
+  for (const value of url.searchParams.getAll("plan")) {
+    if (!isHex(value) || value.length !== 66) continue;
+    const id = value.toLowerCase() as Hex;
+    if (!ids.includes(id)) ids.push(id);
+    if (ids.length >= 4) break;
+  }
+  return ids;
+}
+
 async function authorized(request: Request, merchant: `0x${string}`): Promise<Response | null> {
   const header = request.headers.get("x-renewpay-feed") ?? "";
-  if (!(await merchantSignedFeed(merchant, header))) {
+  if (!(await merchantSignedFeed(merchant, header, requestOrigin(request)))) {
     return json({ error: "The merchant wallet has to sign this feed request." }, 401);
   }
   return null;
 }
 
-async function signedEvents(merchant: `0x${string}`, secret: string): Promise<Signed[]> {
-  const hit = cache.get(merchant);
+async function signedEvents(merchant: `0x${string}`, secret: string, planIds: readonly Hex[]): Promise<Signed[]> {
+  const key = `${merchant}:${planIds.join(",")}`;
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.events;
-  const quiet = emptyUntil.get(merchant) ?? 0;
+  const quiet = emptyUntil.get(key) ?? 0;
   if (quiet > Date.now()) return [];
-  const pending = inflight.get(merchant);
+  const pending = inflight.get(key);
   if (pending) return pending;
   if (scans >= MAX_SCANS) throw new Error("busy");
   const slot = takeScanSlot(scanStamps, Date.now());
@@ -51,12 +71,12 @@ async function signedEvents(merchant: `0x${string}`, secret: string): Promise<Si
   scanStamps = slot.stamps;
   scans += 1;
   const job = (async () => {
-    const { subscriptions, renewals } = await recentMerchantActivity(merchant);
+    const { subscriptions, renewals } = await recentMerchantActivity(merchant, planIds);
     const events = await Promise.all(
       webhookBodiesFor({ merchant, subscriptions, renewals, reasons: {} }).map((event) => signWebhookBody(secret, event)),
     );
-    if (events.length === 0) emptyUntil.set(merchant, Date.now() + CACHE_MS);
-    cache.set(merchant, { at: Date.now(), events });
+    if (events.length === 0) emptyUntil.set(key, Date.now() + CACHE_MS);
+    cache.set(key, { at: Date.now(), events });
     while (cache.size > MAX_CACHE) {
       const oldest = cache.keys().next().value;
       if (!oldest) break;
@@ -65,9 +85,9 @@ async function signedEvents(merchant: `0x${string}`, secret: string): Promise<Si
     return events;
   })().finally(() => {
     scans -= 1;
-    inflight.delete(merchant);
+    inflight.delete(key);
   });
-  inflight.set(merchant, job);
+  inflight.set(key, job);
   return job;
 }
 
@@ -81,7 +101,7 @@ export async function GET(request: Request): Promise<Response> {
   const denied = await authorized(request, merchant);
   if (denied) return denied;
   try {
-    return json({ events: await signedEvents(merchant, secret) });
+    return json({ events: await signedEvents(merchant, secret, planIdsFrom(url)) });
   } catch (cause) {
     if (cause instanceof Error && cause.message === "busy") {
       return json({ error: "The feed is busy. Try again in a minute." }, 429);

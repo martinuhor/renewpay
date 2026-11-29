@@ -22,12 +22,23 @@ function loadGrant(merchant: Address): Grant | null {
   }
 }
 
-export function SignedFeed({ ethereum, merchant }: { ethereum?: EthereumProvider; merchant: Address | null }) {
+export function SignedFeed({
+  ethereum,
+  merchant,
+  planIds = [],
+}: {
+  ethereum?: EthereumProvider;
+  merchant: Address | null;
+  planIds?: readonly Hex[];
+}) {
   const [events, setEvents] = useState<Signed[]>([]);
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
-  const endpoint = merchant ? `${window.location.origin}/api/events?merchant=${merchant}` : "";
+  const plans = planIds.slice(0, 4).join(",");
+  const endpoint = merchant
+    ? `${window.location.origin}/api/events?merchant=${merchant}${plans ? `&${planIds.slice(0, 4).map((id) => `plan=${id}`).join("&")}` : ""}`
+    : "";
 
   useEffect(() => {
     setGrant(merchant ? loadGrant(merchant) : null);
@@ -37,8 +48,11 @@ export function SignedFeed({ ethereum, merchant }: { ethereum?: EthereumProvider
     if (!merchant || !grant) return;
     let stop = false;
     const header = feedHeader(grant.expires, grant.signature);
+    const query = plans
+      ? `merchant=${merchant}&${plans.split(",").map((id) => `plan=${id}`).join("&")}`
+      : `merchant=${merchant}`;
     async function load() {
-      const response = await fetch(`/api/events?merchant=${merchant}`, { headers: { "x-renewpay-feed": header } });
+      const response = await fetch(`/api/events?${query}`, { headers: { "x-renewpay-feed": header } });
       const payload = (await response.json()) as { events?: Signed[]; error?: string };
       if (!response.ok) throw new Error(payload.error ?? "The signed feed did not answer.");
       if (stop) return;
@@ -47,7 +61,7 @@ export function SignedFeed({ ethereum, merchant }: { ethereum?: EthereumProvider
       setError(null);
       const confirmed: Record<string, boolean> = {};
       for (const event of next.slice(0, 4)) {
-        const check = await fetch(`/api/events?merchant=${merchant}`, {
+        const check = await fetch(`/api/events?${query}`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-renewpay-feed": header },
           body: JSON.stringify({ merchant, body: event.body, signature: event.signature }),
@@ -72,7 +86,7 @@ export function SignedFeed({ ethereum, merchant }: { ethereum?: EthereumProvider
       stop = true;
       window.clearInterval(timer);
     };
-  }, [merchant, grant]);
+  }, [merchant, grant, plans]);
 
   async function signFeed() {
     if (!ethereum || !merchant) return;
@@ -81,7 +95,7 @@ export function SignedFeed({ ethereum, merchant }: { ethereum?: EthereumProvider
       const expires = Math.floor(Date.now() / 1000) + 10 * 60;
       const signature = await walletClientFor(ethereum, merchant).signMessage({
         account: merchant,
-        message: feedMessage(merchant, expires),
+        message: feedMessage(merchant, expires, window.location.origin),
       });
       const next = { merchant, expires, signature };
       sessionStorage.setItem(GRANT_KEY, JSON.stringify(next));
@@ -95,7 +109,7 @@ export function SignedFeed({ ethereum, merchant }: { ethereum?: EthereumProvider
     <div className="inbox">
       <h3>Signed events</h3>
       <p className="lede">
-        The feed covers recent chain history. The merchant wallet signs the request. The HMAC secret stays on the server, and a second request checks the signature.
+        The merchant wallet signs this site and Aevum. The feed then reads one short window of that merchant’s plans. The HMAC secret stays on the server.
       </p>
       {endpoint ? <p className="mono">{endpoint}</p> : <p className="lede">Connect the merchant wallet to load the feed.</p>}
       {merchant && !grant ? (

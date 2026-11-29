@@ -161,7 +161,7 @@ export function MerchantPanel({ ethereum, merchant }: { ethereum?: EthereumProvi
       </section>
       <section className="card">
         <h2>Plans and renewals</h2>
-        <SignedFeed ethereum={ethereum} merchant={merchant} />
+        <SignedFeed ethereum={ethereum} merchant={merchant} planIds={plans.map((item) => item.planId)} />
         <Notices merchant={merchant} subscriptions={subscriptions} renewals={renewals} />
         <div className="list">
           {plans.length === 0 ? <p className="lede">No plans from this merchant yet.</p> : null}
