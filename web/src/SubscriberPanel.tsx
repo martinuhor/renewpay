@@ -476,7 +476,7 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
               <button className="ghost" type="button" disabled={pending || !subscriber} onClick={() => void onFund()}>Move 3 tUSD8</button>
             </>
           ) : null}
-          <button className="primary" type="button" disabled={pending || !plan || !subscriber || !paymaster || deposit === 0n || needsFunds} onClick={() => void onSubscribe()}>
+          <button className="primary" type="button" disabled={pending || !plan || !subscriber || !paymaster || deposit === 0n || subscriberBalance === null || needsFunds} onClick={() => void onSubscribe()}>
             {pending ? "Working…" : "Confirm"}
           </button>
         </div>

@@ -7,8 +7,10 @@ import {
   enableDataFor,
   enableDigest,
   packEnableSignature,
+  feesAboveQueue,
   permissionIdFor,
   permissionNonceKey,
+  replacementFees,
   userOpFees,
   validationIdFor,
 } from "./sponsorship";
@@ -27,6 +29,17 @@ describe("user operation fees", () => {
     const fees = userOpFees(3_000_000_000n, 1_000_000_000n);
     assert.equal(fees.maxPriorityFeePerGas, 3_000_000_000n);
     assert.equal(fees.maxFeePerGas, 9_000_000_000n);
+  });
+
+  it("prices a replacement twenty percent above the queued attempt", () => {
+    const queued = replacementFees("Replacement operation underpriced. Existing priority fee: 1000000000. Existing fee: 1000000014");
+    assert.deepEqual(queued, { priority: 1_000_000_000n, fee: 1_000_000_014n });
+    const next = feesAboveQueue({ maxPriorityFeePerGas: 1_000_000_000n, maxFeePerGas: 1_000_000_014n }, queued ?? "unknown");
+    assert.equal(next.maxPriorityFeePerGas, 1_200_000_001n);
+    assert.equal(next.maxFeePerGas, 1_200_000_017n);
+    assert.equal(replacementFees("the wallet request was rejected"), null);
+    const raised = feesAboveQueue({ maxPriorityFeePerGas: 1_000_000_000n, maxFeePerGas: 1_000_000_014n }, "unknown");
+    assert.equal(raised.maxPriorityFeePerGas, 1_200_000_001n);
   });
 });
 

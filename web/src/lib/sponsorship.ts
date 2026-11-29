@@ -50,6 +50,34 @@ export function userOpFees(baseFee: bigint, bundlerPriority: bigint): { maxPrior
   return { maxPriorityFeePerGas, maxFeePerGas: maxPriorityFeePerGas + baseFee * 2n };
 }
 
+const FEE_FLOOR_KEY = "renewpay.feeFloor";
+
+/** The queued attempt's fees, when the bundler says this one is not a replacement. */
+export function replacementFees(message: string): { priority: bigint; fee: bigint } | "unknown" | null {
+  if (!/replacement/i.test(message) || !/underpriced/i.test(message)) return null;
+  const priority = message.match(/priority fee:?\s*(0x[0-9a-fA-F]+|\d+)/i);
+  const fee = message.match(/(?:max fee|existing fee):?\s*(0x[0-9a-fA-F]+|\d+)/i);
+  if (!priority?.[1] || !fee?.[1]) return "unknown";
+  return { priority: BigInt(priority[1]), fee: BigInt(fee[1]) };
+}
+
+/** Twenty percent above the queued fees. Rundler requires ten percent. */
+export function feesAboveQueue(
+  current: { maxPriorityFeePerGas: bigint; maxFeePerGas: bigint },
+  queued: { priority: bigint; fee: bigint } | "unknown",
+): { maxPriorityFeePerGas: bigint; maxFeePerGas: bigint } {
+  const raise = (value: bigint) => value + value / 5n + 1n;
+  if (queued === "unknown") {
+    return { maxPriorityFeePerGas: raise(current.maxPriorityFeePerGas), maxFeePerGas: raise(current.maxFeePerGas) };
+  }
+  let maxPriorityFeePerGas = raise(queued.priority);
+  let maxFeePerGas = raise(queued.fee);
+  if (current.maxPriorityFeePerGas > maxPriorityFeePerGas) maxPriorityFeePerGas = current.maxPriorityFeePerGas;
+  if (current.maxFeePerGas > maxFeePerGas) maxFeePerGas = current.maxFeePerGas;
+  if (maxFeePerGas < maxPriorityFeePerGas) maxFeePerGas = maxPriorityFeePerGas;
+  return { maxPriorityFeePerGas, maxFeePerGas };
+}
+
 const nonceAbi = [
   {
     type: "function",
@@ -283,8 +311,9 @@ export async function sendOwnerOperation(ethereum: EthereumProvider, calls: read
   const callData = kernelExecuteCallData(calls);
   const nonce = await account.getNonce();
   const operation = await fillOperation({ account, sender, nonce, callData, paymaster, signature: "0x" });
-  operation.signature = await account.signUserOperation({ ...operation, chainId: AEVUM_CHAIN_ID });
-  return submit(operation);
+  return submitReplacing(operation, async (current) => {
+    current.signature = await account.signUserOperation({ ...current, chainId: AEVUM_CHAIN_ID });
+  });
 }
 
 export async function sendSessionRenewal(input: {
@@ -352,19 +381,21 @@ export async function sendSessionRenewal(input: {
     });
   }
   const operation = await fillOperation({ account, sender, nonce, callData, paymaster, signature: "0x" });
-  const hash = getUserOperationHash({
-    userOperation: { ...operation, signature: "0x" },
-    entryPointAddress: ENTRY_POINT,
-    entryPointVersion: "0.7",
-    chainId: AEVUM_CHAIN_ID,
+  const hash = await submitReplacing(operation, async (current) => {
+    const userOpHash = getUserOperationHash({
+      userOperation: { ...current, signature: "0x" },
+      entryPointAddress: ENTRY_POINT,
+      entryPointVersion: "0.7",
+      chainId: AEVUM_CHAIN_ID,
+    });
+    const sessionSignature = await privateKeyToAccount(input.privateKey).signMessage({ message: { raw: userOpHash } });
+    const userOpSignature = concatHex(["0xff", sessionSignature]);
+    current.signature =
+      enableSignature && validatorData
+        ? packEnableSignature(validatorData, enableSignature, userOpSignature)
+        : userOpSignature;
   });
-  const sessionSignature = await privateKeyToAccount(input.privateKey).signMessage({ message: { raw: hash } });
-  const userOpSignature = concatHex(["0xff", sessionSignature]);
-  operation.signature =
-    enableSignature && validatorData
-      ? packEnableSignature(validatorData, enableSignature, userOpSignature)
-      : userOpSignature;
-  return { hash: await submit(operation), firstEnable: !enabled };
+  return { hash, firstEnable: !enabled };
 }
 
 export async function sessionPermissionEnabled(account: Address, policy: Address, sessionKey: Address): Promise<boolean> {
@@ -430,7 +461,13 @@ async function fillOperation(input: {
   }
   const block = await publicClient.getBlock();
   const base = block.baseFeePerGas ?? 0n;
-  const { maxPriorityFeePerGas, maxFeePerGas } = userOpFees(base, await quotedPriorityFee());
+  const quoted = userOpFees(base, await quotedPriorityFee());
+  const remembered = rememberedFeeFloor();
+  let maxPriorityFeePerGas = quoted.maxPriorityFeePerGas;
+  let maxFeePerGas = quoted.maxFeePerGas;
+  if (remembered && remembered.priority > maxPriorityFeePerGas) maxPriorityFeePerGas = remembered.priority;
+  if (remembered && remembered.fee > maxFeePerGas) maxFeePerGas = remembered.fee;
+  if (maxFeePerGas < maxPriorityFeePerGas) maxFeePerGas = maxPriorityFeePerGas;
   const code = await publicClient.getCode({ address: input.sender });
   const operation: Operation = {
     sender: input.sender,
@@ -483,6 +520,7 @@ async function submit(operation: Operation): Promise<Hash> {
       receipt?: { transactionHash?: Hash };
     } | null;
     if (receipt) {
+      clearFeeFloor();
       if (receipt.success === false) throw new Error(receipt.reason || "The UserOperation reverted.");
       const hash = receipt.receipt?.transactionHash;
       if (!hash) throw new Error("The UserOperation was included without a transaction hash.");
@@ -491,6 +529,52 @@ async function submit(operation: Operation): Promise<Hash> {
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
   throw new Error("The bundler did not include this subscription. Move tUSD8 onto the subscriber so it can pay the price and the 0.01 fee, then confirm again.");
+}
+
+async function submitReplacing(operation: Operation, sign: (operation: Operation) => Promise<void>): Promise<Hash> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await sign(operation);
+    try {
+      return await submit(operation);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const queued = replacementFees(message);
+      if (queued === null || attempt === 1) throw error;
+      const next = feesAboveQueue(operation, queued);
+      operation.maxPriorityFeePerGas = next.maxPriorityFeePerGas;
+      operation.maxFeePerGas = next.maxFeePerGas;
+      rememberFeeFloor(next.maxPriorityFeePerGas, next.maxFeePerGas);
+    }
+  }
+  throw new Error("A previous Confirm is still queued. Sign the replacement when the wallet asks.");
+}
+
+function rememberedFeeFloor(): { priority: bigint; fee: bigint } | null {
+  try {
+    const raw = sessionStorage.getItem(FEE_FLOOR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { priority?: string; fee?: string };
+    if (!parsed.priority || !parsed.fee) return null;
+    return { priority: BigInt(parsed.priority), fee: BigInt(parsed.fee) };
+  } catch {
+    return null;
+  }
+}
+
+function rememberFeeFloor(priority: bigint, fee: bigint): void {
+  try {
+    sessionStorage.setItem(FEE_FLOOR_KEY, JSON.stringify({ priority: priority.toString(), fee: fee.toString() }));
+  } catch {
+    /* the page is not in a browser */
+  }
+}
+
+function clearFeeFloor(): void {
+  try {
+    sessionStorage.removeItem(FEE_FLOOR_KEY);
+  } catch {
+    /* the page is not in a browser */
+  }
 }
 
 async function quotedPriorityFee(): Promise<bigint> {
