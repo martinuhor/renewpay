@@ -9,11 +9,26 @@ import {
   packEnableSignature,
   permissionIdFor,
   permissionNonceKey,
+  userOpFees,
   validationIdFor,
 } from "./sponsorship";
 
 const policy = getAddress("0x1111111111111111111111111111111111111111");
 const sessionKey = getAddress("0x2222222222222222222222222222222222222222");
+
+describe("user operation fees", () => {
+  it("meets the bundler tip when the chain base fee is only a few wei", () => {
+    const fees = userOpFees(7n, 999_999_993n);
+    assert.equal(fees.maxPriorityFeePerGas, 1_000_000_000n);
+    assert.equal(fees.maxFeePerGas, 1_000_000_014n);
+  });
+
+  it("follows the base fee when it is already above the tip", () => {
+    const fees = userOpFees(3_000_000_000n, 1_000_000_000n);
+    assert.equal(fees.maxPriorityFeePerGas, 3_000_000_000n);
+    assert.equal(fees.maxFeePerGas, 9_000_000_000n);
+  });
+});
 
 describe("session permission", () => {
   it("uses the Kernel enable typehash", () => {

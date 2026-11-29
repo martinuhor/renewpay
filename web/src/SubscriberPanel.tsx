@@ -371,7 +371,7 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
   }
 
   const setupDone = Boolean(policy && paymaster && deposit !== null && deposit > 0n);
-  const needsFunds = subscriberBalance !== null && plan !== null && subscriberBalance < plan.amount;
+  const needsFunds = subscriberBalance !== null && plan !== null && subscriberBalance < plan.amount + SPONSOR_FEE;
   const renewReady = Boolean(subscription && !subscription.cancelled && BigInt(clock) >= subscription.paidUntil);
   const secondsLeft = subscription && !subscription.cancelled ? Number(subscription.paidUntil) - clock : 0;
 
@@ -471,7 +471,10 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
         />
         <div className="actions">
           {needsFunds ? (
-            <button className="ghost" type="button" disabled={pending || !subscriber} onClick={() => void onFund()}>Move 3 tUSD8</button>
+            <>
+              <p className="note">The subscriber account needs the 1 tUSD8 price plus the 0.01 fee.</p>
+              <button className="ghost" type="button" disabled={pending || !subscriber} onClick={() => void onFund()}>Move 3 tUSD8</button>
+            </>
           ) : null}
           <button className="primary" type="button" disabled={pending || !plan || !subscriber || !paymaster || deposit === 0n || needsFunds} onClick={() => void onSubscribe()}>
             {pending ? "Working…" : "Confirm"}

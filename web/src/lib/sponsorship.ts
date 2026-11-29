@@ -39,6 +39,16 @@ import { kernelExecuteCallData } from "./keeperCall";
 const SESSION_SECRET = "renewpay.sessionSecret";
 const ENABLE_TYPEHASH = "0xb17ab1224aca0d4255ef8161acaf2ac121b8faa32a4b2258c912cc5f8308c505";
 const UNSTAKE_DELAY = 86_400;
+/** Rundler on this chain asks for about 1 gwei. A tip under that sits in the mempool. */
+const PRIORITY_FEE_FLOOR = 1_000_000_000n;
+
+/** Tip and fee cap for a UserOperation. Never under the bundler's quote or 1 gwei. */
+export function userOpFees(baseFee: bigint, bundlerPriority: bigint): { maxPriorityFeePerGas: bigint; maxFeePerGas: bigint } {
+  let maxPriorityFeePerGas = PRIORITY_FEE_FLOOR;
+  if (baseFee > maxPriorityFeePerGas) maxPriorityFeePerGas = baseFee;
+  if (bundlerPriority > maxPriorityFeePerGas) maxPriorityFeePerGas = bundlerPriority;
+  return { maxPriorityFeePerGas, maxFeePerGas: maxPriorityFeePerGas + baseFee * 2n };
+}
 
 const nonceAbi = [
   {
@@ -420,9 +430,7 @@ async function fillOperation(input: {
   }
   const block = await publicClient.getBlock();
   const base = block.baseFeePerGas ?? 0n;
-  const floor = 1_000_000n;
-  const maxPriorityFeePerGas = base > floor ? base : floor;
-  const maxFeePerGas = base * 2n + maxPriorityFeePerGas;
+  const { maxPriorityFeePerGas, maxFeePerGas } = userOpFees(base, await quotedPriorityFee());
   const code = await publicClient.getCode({ address: input.sender });
   const operation: Operation = {
     sender: input.sender,
@@ -482,7 +490,17 @@ async function submit(operation: Operation): Promise<Hash> {
     }
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
-  throw new Error("The UserOperation was not included. Check the paymaster deposit and try again.");
+  throw new Error("The bundler did not include this subscription. Move tUSD8 onto the subscriber so it can pay the price and the 0.01 fee, then confirm again.");
+}
+
+async function quotedPriorityFee(): Promise<bigint> {
+  try {
+    const quoted = await bundler("rundler_maxPriorityFeePerGas", []);
+    if (typeof quoted === "string") return BigInt(quoted);
+  } catch {
+    /* the floor in userOpFees covers a missing quote */
+  }
+  return 0n;
 }
 
 async function bundler(method: string, params: unknown[]): Promise<unknown> {
