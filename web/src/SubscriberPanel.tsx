@@ -278,6 +278,11 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
 
   async function onSubscribe() {
     if (!ethereum || !plan || !sessionKey || !isHex(planId)) return;
+    if (!policy || !paymaster || deposit === null || deposit <= 0n) {
+      setSubscribeStep(0);
+      setError("Deploy the renew policy, deploy the paymaster, and fund 0.05 tQDAY before confirming. Those three are normal wallet transactions.");
+      return;
+    }
     setPending(true);
     setError(null);
     setSubscribeStep(1);

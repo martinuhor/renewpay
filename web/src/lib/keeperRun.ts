@@ -7,6 +7,7 @@ import {
   AEVUM_BUNDLER,
   AEVUM_CHAIN_ID,
   ENTRY_POINT,
+  STABLECOIN_PAYMASTER,
   PAYMASTER_POST_OP_GAS,
   PAYMASTER_VERIFICATION_GAS,
   USEROP_CALL_GAS,
@@ -58,6 +59,9 @@ export async function keeperTick(file: KeeperFile, now = BigInt(Math.floor(Date.
 }
 
 async function submitRenewOnly(file: KeeperFile): Promise<Hash> {
+  if (getAddress(file.paymaster) === STABLECOIN_PAYMASTER) {
+    throw new Error("Deploy the paymaster, then fund it, before this step.");
+  }
   const deposit = await publicClient.readContract({
     address: ENTRY_POINT,
     abi: [

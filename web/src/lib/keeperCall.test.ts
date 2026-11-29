@@ -4,7 +4,7 @@ import { encodeFunctionData } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 import { managerAbi } from "./abi";
 import { EXECUTE_SELECTOR, SUBSCRIPTION_MANAGER } from "./chain";
-import { keeperChoice, parseKeeperFile, renewOnlyCallData } from "./keeperCall";
+import { kernelExecuteCallData, keeperChoice, parseKeeperFile, renewOnlyCallData } from "./keeperCall";
 
 const id = `0x${"ab".repeat(32)}` as const;
 
@@ -23,6 +23,21 @@ describe("background keeper", () => {
     assert.equal(data.toLowerCase().includes(renew.slice(2).toLowerCase()), true);
     assert.equal(data.toLowerCase().includes(SUBSCRIPTION_MANAGER.slice(2).toLowerCase()), true);
     assert.equal(data.toLowerCase().includes("095ea7b3"), false);
+    assert.equal(data.slice(10, 12), "00");
+    assert.equal(data.toLowerCase().includes("8ddf5e51c470257642e2c17e43977901b1173efa"), false);
+  });
+
+  it("encodes a subscribe batch as Kernel mode 0x01", () => {
+    const approve = `0x095ea7b3${"11".repeat(32)}` as const;
+    const subscribe = `0x6ce07b7a${"22".repeat(32)}` as const;
+    const data = kernelExecuteCallData([
+      { to: "0x456569838f1d43009A91ebA4263147Afd7233483", value: 0n, data: approve },
+      { to: SUBSCRIPTION_MANAGER, value: 0n, data: subscribe },
+    ]);
+    assert.equal(data.startsWith(EXECUTE_SELECTOR), true);
+    assert.equal(data.slice(10, 12), "01");
+    assert.equal(data.toLowerCase().includes(subscribe.slice(2).toLowerCase()), true);
+    assert.equal(data.toLowerCase().includes("8ddf5e51c470257642e2c17e43977901b1173efa"), false);
   });
 
   it("reads a keeper file and refuses a truncated session key", () => {

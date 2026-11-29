@@ -26,6 +26,7 @@ import {
   ECDSA_SIGNER,
   ENTRY_POINT,
   EXECUTE_SELECTOR,
+  STABLECOIN_PAYMASTER,
   PAYMASTER_POST_OP_GAS,
   PAYMASTER_VERIFICATION_GAS,
   USEROP_CALL_GAS,
@@ -33,6 +34,7 @@ import {
   USEROP_VERIFICATION_GAS,
 } from "./chain";
 import { DEMO_PAYMASTER_FUNDED_KEY, DEMO_PAYMASTER_KEY, DEMO_POLICY_KEY, markDemo, readDemo } from "./demo";
+import { kernelExecuteCallData } from "./keeperCall";
 
 const SESSION_SECRET = "renewpay.sessionSecret";
 const ENABLE_TYPEHASH = "0xb17ab1224aca0d4255ef8161acaf2ac121b8faa32a4b2258c912cc5f8308c505";
@@ -116,7 +118,17 @@ export function savedPolicy(): Address | null {
 
 export function savedPaymaster(): Address | null {
   const value = readDemo(DEMO_PAYMASTER_KEY);
-  return isAddress(value) ? getAddress(value) : null;
+  if (!isAddress(value)) return null;
+  const address = getAddress(value);
+  if (address === STABLECOIN_PAYMASTER) {
+    try {
+      localStorage.removeItem(DEMO_PAYMASTER_KEY);
+    } catch {
+      /* the page is not in a browser */
+    }
+    return null;
+  }
+  return address;
 }
 
 export function requirePaymaster(): Address {
@@ -243,7 +255,7 @@ export async function sendOwnerOperation(ethereum: EthereumProvider, calls: read
   await assertPaymasterFunded(paymaster);
   const account = await subscriberAccount(ethereum);
   const sender = await account.getAddress();
-  const callData = await account.encodeCalls(calls.map((call) => ({ to: call.to, data: call.data, value: call.value })));
+  const callData = kernelExecuteCallData(calls);
   const nonce = await account.getNonce();
   const operation = await fillOperation({ account, sender, nonce, callData, paymaster, signature: "0x" });
   operation.signature = await account.signUserOperation({ ...operation, chainId: AEVUM_CHAIN_ID });
@@ -270,7 +282,7 @@ export async function sendSessionRenewal(input: {
   if (getAddress(sender) !== getAddress(input.subscriber)) {
     throw new Error("The connected wallet does not own this subscriber account.");
   }
-  const callData = await account.encodeCalls(input.calls.map((call) => ({ to: call.to, data: call.data, value: call.value })));
+  const callData = kernelExecuteCallData(input.calls);
   const permissionId = permissionIdFor(policy, input.sessionKey);
   const enabled = await permissionEnabled(sender, permissionId);
   const mode = enabled ? "0x00" : "0x01";
@@ -379,6 +391,9 @@ async function fillOperation(input: {
   paymaster: Address;
   signature: Hex;
 }): Promise<Operation> {
+  if (getAddress(input.paymaster) === STABLECOIN_PAYMASTER) {
+    throw new Error("Deploy the paymaster, then fund it, before this step.");
+  }
   const block = await publicClient.getBlock();
   const base = block.baseFeePerGas ?? 0n;
   const floor = 1_000_000n;

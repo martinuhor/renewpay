@@ -1,5 +1,6 @@
 import {
   concatHex,
+  encodeAbiParameters,
   encodeFunctionData,
   encodePacked,
   getAddress,
@@ -34,6 +35,55 @@ export function keeperChoice(input: { exists: boolean; cancelled: boolean; paidU
   return "renew";
 }
 
+const executeAbi = [
+  {
+    type: "function",
+    name: "execute",
+    stateMutability: "payable",
+    inputs: [
+      { name: "execMode", type: "bytes32" },
+      { name: "executionCalldata", type: "bytes" },
+    ],
+    outputs: [],
+  },
+] as const;
+
+function executionMode(batch: boolean): Hex {
+  const callType = batch ? "0x01" : "0x00";
+  return encodePacked(
+    ["bytes1", "bytes1", "bytes4", "bytes4", "bytes22"],
+    [callType, "0x00", "0x00000000", "0x00000000", `0x${"00".repeat(22)}`],
+  );
+}
+
+/** Kernel execute that CallGuard can read. One call, or a batch of calls. No paymaster is named here. */
+export function kernelExecuteCallData(calls: readonly { to: Address; value?: bigint; data: Hex }[]): Hex {
+  if (calls.length === 0) throw new Error("There is no call to send.");
+  const batch = calls.length > 1;
+  const execution = batch
+    ? encodeAbiParameters(
+        [
+          {
+            type: "tuple[]",
+            components: [
+              { name: "target", type: "address" },
+              { name: "value", type: "uint256" },
+              { name: "callData", type: "bytes" },
+            ],
+          },
+        ],
+        [calls.map((call) => ({ target: call.to, value: call.value ?? 0n, callData: call.data }))],
+      )
+    : concatHex([calls[0].to, toHex(calls[0].value ?? 0n, { size: 32 }), calls[0].data]);
+  const encoded = encodeFunctionData({
+    abi: executeAbi,
+    functionName: "execute",
+    args: [executionMode(batch), execution],
+  });
+  if (!encoded.startsWith(EXECUTE_SELECTOR)) throw new Error("The call was not encoded as a Kernel execute.");
+  return encoded;
+}
+
 /** One Kernel execute whose only inner call is renewSubscription. No approval. */
 export function renewOnlyCallData(subscriptionId: Hex): Hex {
   const data = encodeFunctionData({
@@ -41,26 +91,7 @@ export function renewOnlyCallData(subscriptionId: Hex): Hex {
     functionName: "renewSubscription",
     args: [subscriptionId],
   });
-  const mode = encodePacked(
-    ["bytes1", "bytes1", "bytes4", "bytes4", "bytes22"],
-    ["0x00", "0x00", "0x00000000", "0x00000000", `0x${"00".repeat(22)}`],
-  );
-  const encoded = encodeFunctionData({
-    abi: [
-      {
-        type: "function",
-        name: "execute",
-        stateMutability: "payable",
-        inputs: [
-          { name: "execMode", type: "bytes32" },
-          { name: "executionCalldata", type: "bytes" },
-        ],
-        outputs: [],
-      },
-    ],
-    functionName: "execute",
-    args: [mode, concatHex([SUBSCRIPTION_MANAGER, toHex(0n, { size: 32 }), data])],
-  });
+  const encoded = kernelExecuteCallData([{ to: SUBSCRIPTION_MANAGER, value: 0n, data }]);
   if (!encoded.startsWith(EXECUTE_SELECTOR)) throw new Error("The renewal was not encoded as a Kernel execute.");
   if (encoded.toLowerCase().includes(APPROVE_SELECTOR)) throw new Error("The keeper tried to change an allowance.");
   return encoded;
