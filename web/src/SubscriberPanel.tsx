@@ -14,7 +14,7 @@ import {
   type Plan,
   type Subscription,
 } from "./lib/actions";
-import { subscriberAccount } from "./lib/account";
+import { mentionsAa33, predictSubscriber } from "./lib/account";
 import {
   formatPeriod,
   formatTusd,
@@ -131,12 +131,12 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
   }, []);
 
   useEffect(() => {
-    if (!ethereum || !owner) return;
+    if (!owner) return;
     let cancelled = false;
+    setError((current) => (current && /AA33/i.test(current) ? null : current));
     void (async () => {
       try {
-        const account = await subscriberAccount(ethereum);
-        const address = await account.getAddress();
+        const address = await predictSubscriber(owner);
         if (cancelled) return;
         setSubscriber(address);
         const paymasterAddress = savedPaymaster();
@@ -151,13 +151,13 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
         setSubscriberBalance(accountBalances.token);
         setDeposit(gasDeposit);
       } catch (cause) {
-        if (!cancelled) setError(formatChainError(cause));
+        if (!cancelled && !mentionsAa33(cause)) setError(formatChainError(cause));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [ethereum, owner]);
+  }, [owner]);
 
   const expiry = useMemo(() => {
     try {

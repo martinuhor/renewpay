@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { formatChainError } from "./account";
+import { formatChainError, mentionsAa33 } from "./account";
 
 describe("chain errors", () => {
   it("names SubscriptionIsCancelled when the RPC hides the revert", () => {
@@ -27,6 +27,11 @@ describe("chain errors", () => {
 
   it("keeps a wallet rejection readable", () => {
     assert.equal(formatChainError(new Error("User rejected the request.")), "The wallet request was rejected.");
+  });
+
+  it("recognizes an AA33 paymaster rejection", () => {
+    assert.equal(mentionsAa33(new Error("validation reverted: [reason]: AA33 reverted")), true);
+    assert.equal(mentionsAa33(new Error("The wallet request was rejected.")), false);
   });
 
   it("hides a raw revert blob", () => {

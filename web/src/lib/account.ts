@@ -1,4 +1,5 @@
 import { decodeErrorResult, type Address, type EIP1193Provider, type Hex, type WalletClient, createPublicClient, createWalletClient, custom, http } from "viem";
+import { toAccount } from "viem/accounts";
 import { managerAbi } from "./abi";
 import { createBundlerClient, type BundlerClient } from "viem/account-abstraction";
 import { toKernelSmartAccount } from "permissionless/accounts";
@@ -38,17 +39,56 @@ export function walletClientFor(ethereum: EthereumProvider, address: Address): W
   });
 }
 
+const kernelConfig = {
+  client: publicClient,
+  version: "0.3.1" as const,
+  entryPoint: { address: ENTRY_POINT, version: "0.7" as const },
+  factoryAddress: KERNEL_FACTORY,
+  metaFactoryAddress: KERNEL_META_FACTORY,
+  validatorAddress: KERNEL_ECDSA_VALIDATOR,
+  useMetaFactory: true as const,
+};
+
 export async function subscriberAccount(ethereum: EthereumProvider): Promise<KernelAccount> {
   return toKernelSmartAccount({
-    client: publicClient,
+    ...kernelConfig,
     owners: [providerOf(ethereum)],
-    version: "0.3.1",
-    entryPoint: { address: ENTRY_POINT, version: "0.7" },
-    factoryAddress: KERNEL_FACTORY,
-    metaFactoryAddress: KERNEL_META_FACTORY,
-    validatorAddress: KERNEL_ECDSA_VALIDATOR,
-    useMetaFactory: true,
   });
+}
+
+/** Counterfactual subscriber address. This does not ask the wallet and does not send a UserOperation. */
+export async function predictSubscriber(owner: Address): Promise<Address> {
+  const account = await toKernelSmartAccount({
+    ...kernelConfig,
+    owners: [
+      toAccount({
+        address: owner,
+        async signMessage() {
+          throw new Error("Connecting does not sign.");
+        },
+        async signTransaction() {
+          throw new Error("Connecting does not sign.");
+        },
+        async signTypedData() {
+          throw new Error("Connecting does not sign.");
+        },
+      }),
+    ],
+  });
+  return account.getAddress();
+}
+
+export function mentionsAa33(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const record = current as { message?: unknown; shortMessage?: unknown; details?: unknown; cause?: unknown };
+    const text = [record.message, record.shortMessage, record.details].filter((part) => typeof part === "string").join(" ");
+    if (/AA33/i.test(text)) return true;
+    current = record.cause;
+  }
+  return /AA33/i.test(error instanceof Error ? error.message : String(error));
 }
 
 export function userOpClient(account: KernelAccount): BundlerClient {

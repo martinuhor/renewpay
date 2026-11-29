@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { MerchantPanel } from "./MerchantPanel";
 import { SubscriberPanel } from "./SubscriberPanel";
-import { ensureAevum } from "./lib/account";
+import { ensureAevum, mentionsAa33 } from "./lib/account";
 import {
   AEVUM_BUNDLER,
   AEVUM_CHAIN_ID,
@@ -39,8 +39,18 @@ export function App() {
       return;
     }
     setNotice(null);
-    await ensureAevum(ethereum);
-    const accounts = await ethereum.request({ method: "eth_requestAccounts" });
+    try {
+      await ensureAevum(ethereum);
+    } catch (error) {
+      if (!mentionsAa33(error)) throw error;
+    }
+    let accounts: unknown;
+    try {
+      accounts = await ethereum.request({ method: "eth_requestAccounts" });
+    } catch (error) {
+      if (!mentionsAa33(error)) throw error;
+      accounts = await ethereum.request({ method: "eth_accounts" });
+    }
     const first = Array.isArray(accounts) ? accounts[0] : null;
     if (typeof first !== "string" || !isAddress(first)) throw new Error("The wallet did not return an account.");
     setAddress(getAddress(first));
@@ -58,7 +68,10 @@ export function App() {
           </p>
         </div>
         <div className="wallet">
-          <button className="primary" type="button" onClick={() => void connect().catch((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)))}>
+          <button className="primary" type="button" onClick={() => void connect().catch((error: unknown) => {
+            if (mentionsAa33(error)) return;
+            setNotice(error instanceof Error ? error.message : String(error));
+          })}>
             {address ? short(address) : "Connect wallet"}
           </button>
           <span className="pill">{address ? "Merchant wallet connected" : "Wallet not connected"}</span>
