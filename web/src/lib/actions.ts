@@ -1,6 +1,6 @@
-import { getAddress, parseAbiItem, type Address, type Hash, type Hex } from "viem";
+import { encodeFunctionData, getAddress, parseAbiItem, type Address, type Hash, type Hex } from "viem";
 import { erc20Abi, managerAbi } from "./abi";
-import { ensureAevum, formatChainError, publicClient, walletClientFor } from "./account";
+import { ensureAevum, formatChainError, publicClient, sendEoaTransaction } from "./account";
 import {
   cancelCalls,
   finiteFund,
@@ -15,7 +15,6 @@ import {
   ENTRY_POINT,
   SUBSCRIPTION_MANAGER,
   TUSD8,
-  aevum,
 } from "./chain";
 import { logWindows, type LogWindow } from "./logs";
 import { requirePaymaster, sendOwnerOperation, sendSessionRenewal, sessionSigner } from "./sponsorship";
@@ -159,8 +158,6 @@ export async function createPlan(input: {
   trialSeconds: bigint;
   metadataURI: string;
 }): Promise<{ hash: Hash; planId: Hex }> {
-  await ensureAevum(input.ethereum);
-  const wallet = walletClientFor(input.ethereum, input.merchant);
   const simulation = await publicClient.simulateContract({
     account: input.merchant,
     address: SUBSCRIPTION_MANAGER,
@@ -168,7 +165,14 @@ export async function createPlan(input: {
     functionName: "createPlan",
     args: [input.amount, input.periodSeconds, input.trialSeconds, input.metadataURI],
   });
-  const hash = await wallet.writeContract(simulation.request);
+  const hash = await sendEoaTransaction(input.ethereum, input.merchant, {
+    to: SUBSCRIPTION_MANAGER,
+    data: encodeFunctionData({
+      abi: managerAbi,
+      functionName: "createPlan",
+      args: [input.amount, input.periodSeconds, input.trialSeconds, input.metadataURI],
+    }),
+  });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error("createPlan reverted.");
   const planId = simulation.result;
@@ -208,16 +212,17 @@ export async function fundSubscriber(input: {
   amount: bigint;
 }): Promise<Hash> {
   const amount = finiteFund(input.amount);
-  await ensureAevum(input.ethereum);
-  const wallet = walletClientFor(input.ethereum, input.from);
-  const simulation = await publicClient.simulateContract({
+  await publicClient.simulateContract({
     account: input.from,
     address: TUSD8,
     abi: erc20Abi,
     functionName: "transfer",
     args: [input.to, amount],
   });
-  const hash = await wallet.writeContract(simulation.request);
+  const hash = await sendEoaTransaction(input.ethereum, input.from, {
+    to: TUSD8,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [input.to, amount] }),
+  });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error("The tUSD8 transfer reverted.");
   return hash;
@@ -271,15 +276,9 @@ export async function cancel(ethereum: EthereumProvider, subscriptionId: Hex): P
 
 /** Permissionless keeper call from the merchant wallet. The charge is still tUSD8. The network fee on this call is tQDAY. */
 export async function triggerRenewal(input: { ethereum: EthereumProvider; from: Address; subscriptionId: Hex }): Promise<Hash> {
-  await ensureAevum(input.ethereum);
-  const wallet = walletClientFor(input.ethereum, input.from);
-  const hash = await wallet.writeContract({
-    account: input.from,
-    chain: aevum,
-    address: SUBSCRIPTION_MANAGER,
-    abi: managerAbi,
-    functionName: "renewSubscription",
-    args: [input.subscriptionId],
+  const hash = await sendEoaTransaction(input.ethereum, input.from, {
+    to: SUBSCRIPTION_MANAGER,
+    data: encodeFunctionData({ abi: managerAbi, functionName: "renewSubscription", args: [input.subscriptionId] }),
   });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error("The renewal was not collected.");

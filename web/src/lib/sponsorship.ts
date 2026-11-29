@@ -8,6 +8,7 @@ import {
   keccak256,
   pad,
   slice,
+  encodeFunctionData,
   toHex,
   zeroAddress,
   type Address,
@@ -17,7 +18,7 @@ import {
 import { getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { paymasterAbi, paymasterBytecode, policyBytecode } from "./contracts";
-import { subscriberAccount, publicClient, walletClientFor, type KernelAccount } from "./account";
+import { sendEoaTransaction, subscriberAccount, publicClient, walletClientFor, type KernelAccount } from "./account";
 import {
   AEVUM_BUNDLER,
   AEVUM_CHAIN_ID,
@@ -30,7 +31,6 @@ import {
   USEROP_CALL_GAS,
   USEROP_PRE_VERIFICATION_GAS,
   USEROP_VERIFICATION_GAS,
-  aevum,
 } from "./chain";
 import { DEMO_PAYMASTER_FUNDED_KEY, DEMO_PAYMASTER_KEY, DEMO_POLICY_KEY, markDemo, readDemo } from "./demo";
 
@@ -202,14 +202,9 @@ export async function deployPaymaster(ethereum: EthereumProvider, from: Address)
 }
 
 export async function fundPaymaster(ethereum: EthereumProvider, from: Address, paymaster: Address): Promise<Hash> {
-  const wallet = walletClientFor(ethereum, from);
-  const hash = await wallet.writeContract({
-    account: from,
-    chain: aevum,
-    address: paymaster,
-    abi: paymasterAbi,
-    functionName: "fund",
-    args: [UNSTAKE_DELAY],
+  const hash = await sendEoaTransaction(ethereum, from, {
+    to: paymaster,
+    data: encodeFunctionData({ abi: paymasterAbi, functionName: "fund", args: [UNSTAKE_DELAY] }),
     value: DEMO_GAS_DEPOSIT,
   });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
@@ -219,13 +214,7 @@ export async function fundPaymaster(ethereum: EthereumProvider, from: Address, p
 }
 
 async function deploy(ethereum: EthereumProvider, from: Address, bytecode: Hex): Promise<Address> {
-  const wallet = walletClientFor(ethereum, from);
-  const hash = await wallet.deployContract({
-    account: from,
-    chain: aevum,
-    abi: [],
-    bytecode,
-  });
+  const hash = await sendEoaTransaction(ethereum, from, { data: bytecode });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success" || !receipt.contractAddress) throw new Error("The deploy reverted.");
   return receipt.contractAddress;

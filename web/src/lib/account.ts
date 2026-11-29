@@ -1,4 +1,4 @@
-import { decodeErrorResult, type Address, type EIP1193Provider, type Hex, type WalletClient, createPublicClient, createWalletClient, custom, http } from "viem";
+import { decodeErrorResult, toHex, type Address, type EIP1193Provider, type Hash, type Hex, type WalletClient, createPublicClient, createWalletClient, custom, http } from "viem";
 import { toAccount } from "viem/accounts";
 import { managerAbi } from "./abi";
 import { createBundlerClient, type BundlerClient } from "viem/account-abstraction";
@@ -76,6 +76,71 @@ export async function predictSubscriber(owner: Address): Promise<Address> {
     ],
   });
   return account.getAddress();
+}
+
+export type EoaTransaction = {
+  from: Address;
+  to?: Address;
+  data?: Hex;
+  value?: bigint;
+  gas: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  nonce: bigint;
+};
+
+/** A plain type-2 transaction. No paymaster field, and no UserOperation. */
+export function eoaTransactionRequest(call: EoaTransaction): Record<string, string> {
+  const request: Record<string, string> = {
+    from: call.from,
+    data: call.data ?? "0x",
+    value: toHex(call.value ?? 0n),
+    gas: toHex((call.gas * 12n) / 10n),
+    maxFeePerGas: toHex(call.maxFeePerGas),
+    maxPriorityFeePerGas: toHex(call.maxPriorityFeePerGas),
+    nonce: toHex(call.nonce),
+    chainId: toHex(AEVUM_CHAIN_ID),
+    type: "0x2",
+  };
+  if (call.to) request.to = call.to;
+  return request;
+}
+
+/** MetaMask signs this as a normal transaction. This never calls wallet_sendTransaction or the bundler. */
+export async function sendEoaTransaction(
+  ethereum: EthereumProvider,
+  from: Address,
+  tx: { to?: Address; data?: Hex; value?: bigint },
+): Promise<Hash> {
+  await ensureAevum(ethereum);
+  const gas = await publicClient.estimateGas({
+    account: from,
+    to: tx.to,
+    data: tx.data,
+    value: tx.value,
+  });
+  const fees = await publicClient.estimateFeesPerGas();
+  const nonce = await publicClient.getTransactionCount({ address: from, blockTag: "pending" });
+  const request = eoaTransactionRequest({
+    from,
+    to: tx.to,
+    data: tx.data,
+    value: tx.value,
+    gas,
+    maxFeePerGas: fees.maxFeePerGas,
+    maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    nonce: BigInt(nonce),
+  });
+  try {
+    const hash = await ethereum.request({ method: "eth_sendTransaction", params: [request] });
+    if (typeof hash !== "string" || !hash.startsWith("0x")) throw new Error("The wallet did not return a transaction.");
+    return hash as Hash;
+  } catch (error) {
+    if (mentionsAa33(error)) {
+      throw new Error("This step is a normal tQDAY transaction from your wallet. It is not a sponsored UserOperation.");
+    }
+    throw error;
+  }
 }
 
 export function mentionsAa33(error: unknown): boolean {
