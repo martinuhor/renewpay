@@ -1,5 +1,7 @@
 # RenewPay
 
+https://www.loom.com/share/3cdfaae6be3e4c7b84e844bdc5c516a9
+
 RenewPay is a subscription-billing engine for SaaS products, content creators, and API services on QDay Aevum.
 
 RenewPay is a subscription billing contract for QDay Aevum. A merchant publishes a tUSD8 plan. A subscriber authorizes a session key with a per-period spending cap and an expiry. The first period is collected on subscribe (unless the plan has a trial). Anyone can call `renewSubscription` once the next period is due. Only the subscriber can cancel, and cancellation revokes the session key.
