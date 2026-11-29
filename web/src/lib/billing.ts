@@ -145,6 +145,19 @@ function approve(spender: Address, amount: bigint): Call {
   return approveExact(spender, amount);
 }
 
+/** The 0.01 tUSD8 fee, paid to the paymaster inside the operation. */
+function payFee(paymaster: Address): Call {
+  return {
+    to: TUSD8,
+    value: 0n,
+    data: encodeFunctionData({
+      abi: erc20Abi,
+      functionName: "transfer",
+      args: [paymaster, SPONSOR_FEE],
+    }),
+  };
+}
+
 function managerCall(functionName: "subscribe" | "renewSubscription" | "cancelSubscription", args: readonly unknown[]): Call {
   return {
     to: SUBSCRIPTION_MANAGER,
@@ -178,7 +191,7 @@ export function subscribeCalls(input: {
   const allowance = subscriptionAllowance(input.cap, input.now, input.expiry, input.periodSeconds);
   const calls = [
     approve(SUBSCRIPTION_MANAGER, allowance),
-    approve(input.paymaster, paymasterGasAllowance()),
+    payFee(input.paymaster),
     managerCall("subscribe", [input.planId, input.sessionKey, input.cap, input.expiry]),
   ];
   assertFiniteApprovals(calls);
@@ -199,13 +212,12 @@ export function renewCalls(subscriptionId: Hex, replaceManagerAllowance: bigint 
 /**
  * Cancel on chain and zero the spending allowance in the same account operation.
  * The live manager revokes the session key and does not touch ERC-20 allowance.
- * The paymaster approval is set to exactly one network fee. Its post-operation
- * pull spends that fee, so the remaining paymaster allowance is 0.
+ * The 0.01 tUSD8 fee is transferred to the paymaster in this operation.
  */
 export function cancelCalls(subscriptionId: Hex, paymaster: Address): Call[] {
   const calls = [
     approveExact(SUBSCRIPTION_MANAGER, 0n),
-    approveExact(paymaster, SPONSOR_FEE),
+    payFee(paymaster),
     managerCall("cancelSubscription", [subscriptionId]),
   ];
   assertFiniteApprovals(calls);

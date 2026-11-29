@@ -98,7 +98,9 @@ describe("user operation calls", () => {
     assert.equal(calls[2]?.to, SUBSCRIPTION_MANAGER);
     assert.ok(calls[0]?.data.startsWith("0x095ea7b3"));
     assert.equal(BigInt(`0x${calls[0]?.data.slice(10 + 64)}`), allowance);
-    assert.equal(BigInt(`0x${calls[1]?.data.slice(10 + 64)}`), PAYMASTER_GAS_ALLOWANCE);
+    assert.ok(calls[1]?.data.startsWith("0xa9059cbb"));
+    assert.equal(BigInt(`0x${calls[1]?.data.slice(10 + 64)}`), SPONSOR_FEE);
+    assert.equal(calls[1]?.data.slice(10, 10 + 64).toLowerCase(), paymaster.slice(2).toLowerCase().padStart(64, "0"));
     assert.ok(calls[2]?.data.startsWith("0x6ce07b7a"));
     assertFiniteApprovals(calls);
     const direct = encodeFunctionData({
@@ -122,6 +124,7 @@ describe("user operation calls", () => {
     const cancel = cancelCalls(id, paymaster);
     assert.equal(cancel.length, 3);
     assert.equal(BigInt(`0x${cancel[0]?.data.slice(10 + 64)}`), 0n);
+    assert.ok(cancel[1]?.data.startsWith("0xa9059cbb"));
     assert.equal(BigInt(`0x${cancel[1]?.data.slice(10 + 64)}`), SPONSOR_FEE);
     assert.ok(cancel.at(-1)?.data.startsWith("0xd21f1ffc"));
     assertFiniteApprovals(renew);

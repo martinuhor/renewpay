@@ -35,7 +35,7 @@ import {
 } from "./lib/chain";
 import { Keeper } from "./Keeper";
 import { ReceiptList, StepProgress, type Receipt } from "./Receipts";
-import { deployPaymaster, deployPolicy, fundPaymaster, rotateSessionSigner, savedPaymaster, savedPolicy, sessionSigner } from "./lib/sponsorship";
+import { acceptSavedPaymaster, deployPaymaster, deployPolicy, fundPaymaster, rotateSessionSigner, savedPolicy, sessionSigner } from "./lib/sponsorship";
 import { DEMO_CANCELLED_KEY, DEMO_FUNDED_KEY, DEMO_PLAN_KEY, DEMO_RENEWED_KEY, DEMO_SUBSCRIPTION_KEY, markDemo } from "./lib/demo";
 
 function SetupButtons({
@@ -110,16 +110,23 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
   useEffect(() => {
     setSessionKey(sessionSigner().address);
     setPolicy(savedPolicy());
-    setPaymaster(savedPaymaster());
+    let stop = false;
+    void acceptSavedPaymaster().then((accepted) => {
+      if (stop) return;
+      setPaymaster(accepted.address);
+      if (accepted.replaced) {
+        setStatus("Deploy the paymaster again. The previous one is rejected because it returns a context.");
+      }
+    });
     const saved = localStorage.getItem(DEMO_PLAN_KEY) ?? "";
     setPlanId(saved);
-    if (!isHex(saved) || saved.length !== 66) return;
-    let stop = false;
-    void readPlan(saved)
-      .then((next) => {
-        if (!stop) setPlan(next);
-      })
-      .catch(() => undefined);
+    if (isHex(saved) && saved.length === 66) {
+      void readPlan(saved)
+        .then((next) => {
+          if (!stop) setPlan(next);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       stop = true;
     };
@@ -139,7 +146,13 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
         const address = await predictSubscriber(owner);
         if (cancelled) return;
         setSubscriber(address);
-        const paymasterAddress = savedPaymaster();
+        const accepted = await acceptSavedPaymaster();
+        if (cancelled) return;
+        setPaymaster(accepted.address);
+        if (accepted.replaced) {
+          setStatus("Deploy the paymaster again. The previous one is rejected because it returns a context.");
+        }
+        const paymasterAddress = accepted.address;
         const [walletBalances, accountBalances, gasDeposit] = await Promise.all([
           readBalances(owner),
           readBalances(address),
@@ -329,7 +342,7 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
       markDemo(DEMO_RENEWED_KEY, "1");
       setStatus(
         result.firstEnable
-          ? "Renewed. The wallet approved this session key, and the key signed the renewal. Another 1 tUSD8 moved. The network fee was 0.01 tUSD8."
+          ? "Renewed. The wallet approved this session key, and the key signed the renewal. Another 1 tUSD8 moved."
           : "Renewed. The session key signed this one, with no extra wallet approval. Another 1 tUSD8 moved.",
       );
       await refreshSubscription(subscriptionId);
@@ -348,7 +361,7 @@ export function SubscriberPanel({ ethereum, owner }: { ethereum?: EthereumProvid
       const hash = await cancel(ethereum, subscriptionId);
       remember("Paused and revoked", hash);
       markDemo(DEMO_CANCELLED_KEY, "1");
-      setStatus("Paused. The subscription is cancelled and the session key is revoked. The manager allowance is 0. The paymaster allowance was set to the 0.01 tUSD8 fee, which this operation spends, so that allowance ends at 0. The live manager cannot change the token allowance itself. This click did it from the subscriber account.");
+      setStatus("Paused. The subscription is cancelled and the session key is revoked. The manager allowance is 0, and 0.01 tUSD8 moved to the paymaster. The live manager cannot change the token allowance itself. This click did it from the subscriber account.");
       await refreshSubscription(subscriptionId);
     } catch (cause) {
       setError(formatChainError(cause));

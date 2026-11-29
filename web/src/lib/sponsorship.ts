@@ -17,7 +17,7 @@ import {
 } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { paymasterAbi, paymasterBytecode, policyBytecode } from "./contracts";
+import { paymasterAbi, paymasterBytecode, paymasterRuntime, policyBytecode } from "./contracts";
 import { sendEoaTransaction, subscriberAccount, publicClient, walletClientFor, type KernelAccount } from "./account";
 import {
   AEVUM_BUNDLER,
@@ -137,6 +137,21 @@ export function requirePaymaster(): Address {
   return paymaster;
 }
 
+/** Drop a saved paymaster whose code still returns a context. The bundler rejects that. */
+export async function acceptSavedPaymaster(): Promise<{ address: Address | null; replaced: boolean }> {
+  const paymaster = savedPaymaster();
+  if (!paymaster) return { address: null, replaced: false };
+  const code = await publicClient.getCode({ address: paymaster });
+  if (code?.toLowerCase() === paymasterRuntime().toLowerCase()) return { address: paymaster, replaced: false };
+  try {
+    localStorage.removeItem(DEMO_PAYMASTER_KEY);
+    localStorage.removeItem(DEMO_PAYMASTER_FUNDED_KEY);
+  } catch {
+    /* the page is not in a browser */
+  }
+  return { address: null, replaced: true };
+}
+
 export function permissionIdFor(policy: Address, sessionKey: Address): Hex {
   const policyBytes = concatHex(["0x0000", policy]);
   const policyList = encodeAbiParameters([{ type: "bytes[]" }], [[policyBytes]]);
@@ -251,7 +266,7 @@ type Operation = {
 };
 
 export async function sendOwnerOperation(ethereum: EthereumProvider, calls: readonly PreparedCall[]): Promise<Hash> {
-  const paymaster = requirePaymaster();
+  const paymaster = await paymasterForOperation();
   await assertPaymasterFunded(paymaster);
   const account = await subscriberAccount(ethereum);
   const sender = await account.getAddress();
@@ -270,7 +285,7 @@ export async function sendSessionRenewal(input: {
   sessionKey: Address;
   privateKey: Hex;
 }): Promise<{ hash: Hash; firstEnable: boolean }> {
-  const paymaster = requirePaymaster();
+  const paymaster = await paymasterForOperation();
   const policy = savedPolicy();
   if (!policy) throw new Error("Deploy the renew policy before renewing.");
   if (getAddress(privateKeyToAccount(input.privateKey).address) !== getAddress(input.sessionKey)) {
@@ -363,6 +378,15 @@ async function permissionEnabled(account: Address, permissionId: Hex): Promise<b
     args: [permissionId],
   });
   return getAddress(config[1]) === ECDSA_SIGNER;
+}
+
+async function paymasterForOperation(): Promise<Address> {
+  const accepted = await acceptSavedPaymaster();
+  if (accepted.address) return accepted.address;
+  if (accepted.replaced) {
+    throw new Error("Deploy the paymaster again. The previous one is rejected because it returns a context.");
+  }
+  throw new Error("Deploy the paymaster, then fund it, before this step.");
 }
 
 async function assertPaymasterFunded(paymaster: Address): Promise<void> {

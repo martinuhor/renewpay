@@ -78,7 +78,9 @@ contract SubscriptionPaymaster {
     {
         if (msg.sender != ENTRY_POINT) revert NotEntryPoint();
         if (!_sponsored(userOp.callData)) revert CallNotSponsored();
-        return (abi.encode(userOp.sender), 0);
+        // Empty context: the bundler rejects a context unless it treats the paymaster as staked.
+        // The 0.01 tUSD8 fee moves inside the sponsored calls instead of postOp.
+        return ("", 0);
     }
 
     function postOp(PostOpMode mode, bytes calldata context, uint256, uint256) external {

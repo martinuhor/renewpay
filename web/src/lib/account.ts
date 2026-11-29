@@ -227,7 +227,7 @@ const ERROR_COPY: Record<string, string> = {
   PlanExists: "This exact plan is already on chain.",
   SubscriptionExists: "This account is already subscribed to this plan with this session key.",
   FeeTransferFailed: "The 0.01 tUSD8 network fee could not be collected.",
-  CallNotSponsored: "The paymaster only sponsors subscribe, renew, cancel, and a finite tUSD8 approval.",
+  CallNotSponsored: "The paymaster only sponsors subscribe, renew, cancel, a finite tUSD8 approval, and the 0.01 tUSD8 fee.",
   ZeroAmount: "The price has to be greater than zero.",
   ZeroCap: "The spending cap has to be greater than zero.",
   PlanNotFound: "That plan is not on chain.",
@@ -266,5 +266,9 @@ export function formatChainError(error: unknown): string {
   if (parts.length === 0) {
     parts.push(error instanceof Error ? error.message : String(error));
   }
-  return withoutRawHex([...new Set(parts)].join(" "));
+  const joined = [...new Set(parts)].join(" ");
+  if (/unstaked paymaster must not return context/i.test(joined)) {
+    return "Deploy the paymaster again. The previous one is rejected because it returns a context.";
+  }
+  return withoutRawHex(joined);
 }

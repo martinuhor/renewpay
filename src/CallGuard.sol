@@ -11,7 +11,9 @@ library CallGuard {
     uint256 internal constant MAX_PAYMASTER_APPROVAL = 100_000;
 
     bytes4 internal constant APPROVE = 0x095ea7b3;
+    bytes4 internal constant TRANSFER = 0xa9059cbb;
     bytes4 internal constant SUBSCRIBE = 0x6ce07b7a;
+    uint256 internal constant FEE = 10_000;
     bytes4 internal constant RENEW = 0x391a20a7;
     bytes4 internal constant CANCEL = 0xd21f1ffc;
     bytes4 internal constant EXECUTE = 0xe9ae5c53;
@@ -23,7 +25,8 @@ library CallGuard {
         Subscribe,
         Renew,
         Cancel,
-        ClearAllowance
+        ClearAllowance,
+        PayFee
     }
 
     struct Call {
@@ -52,6 +55,16 @@ library CallGuard {
             if (spender == paymaster && paymaster != address(0) && amount > 0 && amount <= MAX_PAYMASTER_APPROVAL) {
                 return Kind.ApprovePaymaster;
             }
+            return Kind.Reject;
+        }
+        if (target == TOKEN && selector == TRANSFER && data.length == 68) {
+            address to;
+            uint256 amount;
+            assembly {
+                to := mload(add(data, 36))
+                amount := mload(add(data, 68))
+            }
+            if (to == paymaster && paymaster != address(0) && amount == FEE) return Kind.PayFee;
             return Kind.Reject;
         }
         if (target != MANAGER) return Kind.Reject;
