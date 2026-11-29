@@ -35,8 +35,12 @@ export const KERNEL_FACTORY = getAddress("0xaac5D4240AF87249B3f71BC8E4A2cae074A3
 export const KERNEL_META_FACTORY = getAddress("0x007cb4a07296b53ea5e53d043888230797b8fd01");
 export const KERNEL_ECDSA_VALIDATOR = getAddress("0x845ADb2C711129d4f3966735eD98a9F09fC4cE57");
 
-/** Gas the subscriber paymaster may spend while it checks the call and pulls its fee. */
-export const PAYMASTER_VERIFICATION_GAS = 300_000n;
+/**
+ * Gas the subscriber paymaster may spend while it checks the call.
+ * The deployed paymaster copies the Kernel execute byte by byte. A subscribe
+ * batch needs about 340,000 gas, so 300,000 makes EntryPoint report AA33.
+ */
+export const PAYMASTER_VERIFICATION_GAS = 500_000n;
 export const PAYMASTER_POST_OP_GAS = 200_000n;
 
 /** Fixed UserOperation gas. Enable-mode installs the session key during validation. */
